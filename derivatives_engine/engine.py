@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from typing import Optional
 
 _SQRT_2PI = math.sqrt(2.0 * math.pi)
@@ -327,6 +328,7 @@ def _s_of_tau(tau: float, book: Optional[OrderBook]) -> float:
     return base * math.sqrt(tau / (1.0 - tau))
 
 
+@lru_cache(maxsize=4096)
 def _solve_drift(p: float, s: float) -> float:
     """Drift ``m`` so that ``E[logistic(m + s*Z)] = p`` for ``Z ~ Normal(0, 1)``.
 
@@ -417,19 +419,22 @@ def _window(m: float, s: float) -> tuple[float, float]:
 
 def _u_mean_and_deriv(m: float, s: float):
     """``(E[logistic(U)], d/dm E[logistic(U)])`` for ``U ~ Normal(m, s^2)``."""
-    norm = 1.0 / (s * _SQRT_2PI)
-
-    def dens(u):
-        return norm * math.exp(-0.5 * ((u - m) / s) ** 2)
-
-    def slope(u):
-        q = _logistic(u)
-        return q * (1.0 - q) * dens(u)
-
     lo, hi = _window(m, s)
-    mean = _simpson(lambda u: _logistic(u) * dens(u), lo, hi)
-    mean += _norm_sf((_U_HI - m) / s)
-    return mean, _simpson(slope, lo, hi)
+    if hi <= lo:
+        return _norm_sf((_U_HI - m) / s), 0.0
+    n = _U_NODES - 1
+    h = (hi - lo) / n
+    inv_s, exp = 1.0 / s, math.exp
+    mean = deriv = 0.0
+    for i in range(_U_NODES):
+        u = lo + i * h
+        z = (u - m) * inv_s
+        w = (1.0 if i in (0, n) else 4.0 if i % 2 else 2.0) * exp(-0.5 * z * z)
+        q = _logistic(u)
+        mean += w * q
+        deriv += w * q * (1.0 - q)
+    scale = h / 3.0 * inv_s / _SQRT_2PI
+    return mean * scale + _norm_sf((_U_HI - m) / s), deriv * scale
 
 
 def _u_integral(fn, m: float, s: float, kink: Optional[float] = None) -> float:
