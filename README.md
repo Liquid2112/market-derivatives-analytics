@@ -31,7 +31,7 @@ The project is built from three cooperating layers in this one repository:
   schema. Read-only. Documented in `SCHEMA.md`.
 - **Derivatives engine** (`derivatives_engine/`) — pure Python, no I/O, that
   computes payoff, break-even, implied probability, a documented fair price and
-  the four Greeks under a Bachelier (normal) model on the probability.
+  the four Greeks under an exact scaled-binary / logit-normal martingale model.
   Documented in `MODEL.md`.
 - **UI + API** (`app/`) — a thin FastAPI backend exposing read-only JSON
   endpoints (`/api/markets`, `/api/market/{id}`, `/api/derivative/{id}`), plus a

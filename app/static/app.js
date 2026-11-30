@@ -12,7 +12,7 @@ const state = {
   optionType: "call",
   side: "long",
   strike: 0.5,
-  tau: 1.0,             // modeled time-to-resolution in (0, 1]; 1 = far from resolving
+  tau: 1.0,             // modeled time-to-resolution in (0, 1]; 1 = held to resolution
   bundle: null,        // last derivative bundle (for the what-if scrub)
   obExpanded: false,
   obLevels: 3,
@@ -629,7 +629,7 @@ function init() {
   // time-to-resolution (tau): a modeled resolution horizon, not a listed expiry
   const tau = el("tauRange");
   const fmtTau = (t) =>
-    t <= 0.12 ? "about to resolve" : t >= 0.9 ? "far off" : "partway";
+    t <= 0.12 ? "expires soon" : t >= 1 ? "held to resolution" : "before resolution";
   tau.addEventListener("input", () => {
     state.tau = parseFloat(tau.value);
     el("tauVal").textContent = fmtTau(state.tau);

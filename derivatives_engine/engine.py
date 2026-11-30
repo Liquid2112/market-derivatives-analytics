@@ -22,8 +22,8 @@ the drift ``m`` chosen so ``E[P_t] = p`` (a martingale), and the dispersion ``s`
 growing with the time left.  The option price is ``E[intrinsic(P_t)]``.  As ``s``
 grows the terminal law tends to ``Bernoulli(p)`` and the price tends to the exact
 held-to-resolution value, so the exact formulas are the *limit* of the model, not
-a separate special case.  The expectations are evaluated with Gauss-Hermite
-quadrature; the held-to-resolution setting is the closed-form limit.
+a separate special case.  The expectations are evaluated with Simpson
+quadrature in log-odds space; the held-to-resolution setting is the closed-form limit.
 
 No network, no file I/O, no global state. Every public function is pure.
 """
@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache
 from typing import Optional
 
 _SQRT_2PI = math.sqrt(2.0 * math.pi)
@@ -264,10 +265,10 @@ def half_spread(book: Optional[OrderBook]) -> float:
 # limit) and quadrature for ``tau < 1``.
 #
 # Quadrature (stable at any ``s``): we integrate in ``u = m + s*Z`` space, so
-# ``U ~ Normal(m, s^2)`` and ``E[f(logistic(U))]`` is a fixed-grid composite
+# ``U ~ Normal(m, s^2)`` and ``E[f(logistic(U))]`` is a composite
 # Simpson integral of ``f(logistic(u)) * N(u; m, s^2)`` over ``u in [-U_HI, U_HI]``
 # plus the two boundary tails ``P(U > U_HI)*f(1)`` and ``P(U < -U_HI)*f(0)`` (exact
-# via erfc). The grid resolution does not depend on ``s``. The drift ``m`` scales
+# via erfc). The window is +/-10 s around ``m``, split at the strike. The drift ``m`` scales
 # like ``s * Phi^{-1}(p)``, so it is bracketed over ``+/- (20*s + 40)``.
 
 # shortcut: base dispersion of the logit-normal path at the half-way slider point
@@ -294,16 +295,6 @@ _SQRT_2 = math.sqrt(2.0)
 def _norm_sf(x: float) -> float:
     """Upper tail ``P(Z > x)`` for a standard normal, via erfc."""
     return 0.5 * math.erfc(x / _SQRT_2)
-
-
-# Fixed composite-Simpson grid on u in [-_U_HI, _U_HI]; built once at import.
-_U_H = (2.0 * _U_HI) / (_U_NODES - 1)
-_U_GRID = tuple(-_U_HI + i * _U_H for i in range(_U_NODES))
-# Simpson weights: 1,4,2,4,...,4,1 (times h/3), folded into the grid.
-_U_SIMPSON = tuple(
-    (1.0 if i in (0, _U_NODES - 1) else (4.0 if i % 2 == 1 else 2.0))
-    for i in range(_U_NODES)
-)
 
 
 def _logit(p: float) -> float:
@@ -337,6 +328,7 @@ def _s_of_tau(tau: float, book: Optional[OrderBook]) -> float:
     return base * math.sqrt(tau / (1.0 - tau))
 
 
+@lru_cache(maxsize=4096)
 def _solve_drift(p: float, s: float) -> float:
     """Drift ``m`` so that ``E[logistic(m + s*Z)] = p`` for ``Z ~ Normal(0, 1)``.
 
@@ -403,52 +395,67 @@ def _inv_norm_cdf(p: float) -> float:
            (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
 
 
-def _u_mean_and_deriv(m: float, s: float):
-    """``(E[logistic(U)], d/dm E[logistic(U)])`` for ``U ~ Normal(m, s^2)``.
+# The integration window follows the law: +/- _Z_HI standard deviations around m,
+# clipped to +/- _U_HI. A fixed grid cannot resolve the density once s approaches
+# the node spacing (short horizons), which breaks the no-arbitrage bounds.
+_Z_HI = 10.0
 
-    The derivative in ``m`` is ``E[logistic'(U)] = E[q*(1-q)]`` with ``q =
-    logistic(U)`` (shift-invariance of the Gaussian in ``m``). Both come from one
-    fixed-grid pass plus the (derivative-free) boundary tails.
-    """
-    inv_s = 1.0 / s
-    norm = inv_s / _SQRT_2PI
-    mean = 0.0
-    deriv = 0.0
-    for u, sw in zip(_U_GRID, _U_SIMPSON):
+
+def _simpson(fn, lo: float, hi: float) -> float:
+    """Composite Simpson on [lo, hi] with ``_U_NODES`` nodes."""
+    if hi <= lo:
+        return 0.0
+    n = _U_NODES - 1
+    h = (hi - lo) / n
+    total = fn(lo) + fn(hi)
+    for i in range(1, n):
+        total += (4.0 if i % 2 else 2.0) * fn(lo + i * h)
+    return total * h / 3.0
+
+
+def _window(m: float, s: float) -> tuple[float, float]:
+    return max(-_U_HI, m - _Z_HI * s), min(_U_HI, m + _Z_HI * s)
+
+
+def _u_mean_and_deriv(m: float, s: float):
+    """``(E[logistic(U)], d/dm E[logistic(U)])`` for ``U ~ Normal(m, s^2)``."""
+    lo, hi = _window(m, s)
+    if hi <= lo:
+        return _norm_sf((_U_HI - m) / s), 0.0
+    n = _U_NODES - 1
+    h = (hi - lo) / n
+    inv_s, exp = 1.0 / s, math.exp
+    mean = deriv = 0.0
+    for i in range(_U_NODES):
+        u = lo + i * h
         z = (u - m) * inv_s
-        dens = norm * math.exp(-0.5 * z * z)
+        w = (1.0 if i in (0, n) else 4.0 if i % 2 else 2.0) * exp(-0.5 * z * z)
         q = _logistic(u)
-        w = sw * dens
         mean += w * q
         deriv += w * q * (1.0 - q)
-    scale = _U_H / 3.0
-    mean *= scale
-    deriv *= scale
-    # Boundary tails: logistic -> 1 (contributes to mean) or 0; derivative ~0.
-    mean += _norm_sf((_U_HI - m) * inv_s) * 1.0
-    return mean, deriv
+    scale = h / 3.0 * inv_s / _SQRT_2PI
+    return mean * scale + _norm_sf((_U_HI - m) / s), deriv * scale
 
 
-def _u_integral(fn, m: float, s: float) -> float:
-    """``E[fn(logistic(U))]`` for ``U ~ Normal(m, s^2)`` on a fixed u-grid.
+def _u_integral(fn, m: float, s: float, kink: Optional[float] = None) -> float:
+    """``E[fn(logistic(U))]`` for ``U ~ Normal(m, s^2)``.
 
-    Composite Simpson over ``u in [-_U_HI, _U_HI]`` of
-    ``fn(logistic(u)) * N(u; m, s^2)``, plus the two boundary tails
-    ``P(U > _U_HI)*fn(1)`` and ``P(U < -_U_HI)*fn(0)`` (exact via the normal
-    survival function). Grid resolution is independent of ``s`` because we
-    integrate in ``u``, not in ``Z``. ``fn`` takes a probability in [0, 1].
+    Composite Simpson on the window around ``m`` plus the exact tails beyond
+    ``+/- _U_HI``. ``kink`` (in log-odds) splits the window where ``fn`` is not
+    smooth, so Simpson keeps its order and finite-difference gamma stays clean.
     """
-    inv_s = 1.0 / s
-    norm = inv_s / _SQRT_2PI
-    total = 0.0
-    for u, sw in zip(_U_GRID, _U_SIMPSON):
-        z = (u - m) * inv_s
-        dens = norm * math.exp(-0.5 * z * z)
-        total += sw * fn(_logistic(u)) * dens
-    total *= _U_H / 3.0
-    # Boundary tails: all mass beyond +/-_U_HI maps to logistic -> 1 or 0.
-    total += _norm_sf((_U_HI - m) * inv_s) * fn(1.0)
-    total += _norm_sf((_U_HI + m) * inv_s) * fn(0.0)
+    norm = 1.0 / (s * _SQRT_2PI)
+
+    def g(u):
+        return fn(_logistic(u)) * norm * math.exp(-0.5 * ((u - m) / s) ** 2)
+
+    lo, hi = _window(m, s)
+    if kink is not None and lo < kink < hi:
+        total = _simpson(g, lo, kink) + _simpson(g, kink, hi)
+    else:
+        total = _simpson(g, lo, hi)
+    total += _norm_sf((_U_HI - m) / s) * fn(1.0)
+    total += _norm_sf((_U_HI + m) / s) * fn(0.0)
     return total
 
 
@@ -468,9 +475,10 @@ def _ln_price(p: float, strike: float, ot: OptionType, s: float) -> float:
     if s <= _S_FLOOR:
         return intrinsic_payoff(p, strike, ot)
     m = _solve_drift(p, s)
+    kink = _logit(strike) if 0.0 < strike < 1.0 else None
     if ot is OptionType.CALL:
-        return _u_integral(lambda q: max(q - strike, 0.0), m, s)
-    return _u_integral(lambda q: max(strike - q, 0.0), m, s)
+        return _u_integral(lambda q: max(q - strike, 0.0), m, s, kink)
+    return _u_integral(lambda q: max(strike - q, 0.0), m, s, kink)
 
 
 def _ln_mass_above(p: float, s: float, threshold: float) -> float:

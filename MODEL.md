@@ -100,7 +100,7 @@ tests pin this (`tau = 1` exact, `tau = 1 - eps` close within the `~1/s` band).
 
 ### `tau` — the time-left slider
 
-`tau in (0, 1]` is the fraction of time remaining to resolution. The dispersion
+`tau in (0, 1]` sets the option expiry: near 0 it expires now, at 1 it is held to resolution. The dispersion
 is mapped from it as
 
 ```
@@ -124,13 +124,13 @@ The expectations are evaluated by integrating in **log-odds space** `u = m + s*Z
 so `U ~ Normal(m, s^2)`:
 
 ```
-E[f(logistic(U))] = integral over u in [-U_HI, U_HI] of f(logistic(u)) * N(u; m, s^2) du
+E[f(logistic(U))] = integral over u in [lo, hi] of f(logistic(u)) * N(u; m, s^2) du
                     + P(U >  U_HI) * f(1)
                     + P(U < -U_HI) * f(0)
 ```
 
-The integral is a fixed-grid composite Simpson rule (`U_HI = 40`, 401 nodes) and
-the two boundary tails are exact via the normal survival function. Because we
+The integral is a composite Simpson rule (401 nodes per piece) over `m +/- 10 s`, clipped to
+`+/- U_HI` (`U_HI = 40`) and split at the strike's kink, and the two boundary tails are exact via the normal survival function. Because we
 integrate in `u` rather than in `Z`, the grid resolution does **not** degrade as
 `s` grows — this is what lets the model reproduce the slow `~1/s` approach to the
 exact limit accurately. The drift `m` scales like `s * Phi^{-1}(p)`, solved by

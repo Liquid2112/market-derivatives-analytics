@@ -75,7 +75,7 @@ class Engine(Protocol):
 }
 ```
 
-The mock engine in `app/adapter.py` uses a Bachelier (normal) model over the
+The mock engine in `app/adapter.py` delegates to the real derivatives engine over the
 probability underlying for a smooth premium/Greeks surface. The real engine
 may use a different model; the UI only relies on the **shape** above and that
 each curve spans `p = 0..1` in 101 points.
