@@ -82,10 +82,10 @@
 
         <!-- main grid: payoff hero (left) + builder controls (right) -->
         <div class="work-grid">
-          <section class="hero-chart" aria-label="Payoff at resolution">
+          <section class="hero-chart" aria-label="Payoff at expiry">
             <div class="panel-head">
-              <h3 class="panel-title">Payoff at resolution</h3>
-              <span class="panel-sub">what $1 of this position returns vs. the YES probability it settles at</span>
+              <h3 class="panel-title">Payoff at expiry</h3>
+              <span class="panel-sub">what $1 of this position returns vs. the YES probability at expiry</span>
             </div>
             <div class="hero-canvas-wrap"><canvas id="payoffChart"></canvas></div>
             <p class="chart-legend" id="payoffLegend">Dashed navy line = break-even · gold line = where the market sits now · guides mark max gain / max loss. $ per $1 contract.</p>
@@ -120,11 +120,11 @@
               </div>
               <div class="field">
                 <label class="field-label" for="tauRange">
-                  <span>Time to resolution <span class="field-hint">(modeled horizon)</span></span>
-                  <span class="field-val" id="tauVal">far off</span>
+                  <span>Option expiry <span class="field-hint">(modeled horizon)</span></span>
+                  <span class="field-val" id="tauVal">held to resolution</span>
                 </label>
                 <input type="range" id="tauRange" min="0.02" max="1" step="0.02" value="1" />
-                <div class="range-scale"><span>about to resolve</span><span>far off</span></div>
+                <div class="range-scale"><span>expires now</span><span>held to resolution</span></div>
               </div>
               <div class="field">
                 <label class="field-label" for="probScrub">
@@ -165,7 +165,7 @@
               </div>
               <div class="greek-cell">
                 <div class="greek-cell-head"><span class="gc-name">Gamma</span><span class="gc-val" id="gvGamma">—</span></div>
-                <p class="gc-gloss">How fast delta changes — peaks at the strike.</p>
+                <p class="gc-gloss">How fast delta changes — largest where the price curve bends most.</p>
                 <div class="greek-canvas-wrap"><canvas id="gammaChart"></canvas></div>
               </div>
               <div class="greek-cell">
@@ -175,7 +175,7 @@
               </div>
               <div class="greek-cell">
                 <div class="greek-cell-head"><span class="gc-name">Theta</span><span class="gc-val" id="gvTheta">—</span></div>
-                <p class="gc-gloss">Decay as resolution nears (model analogy).</p>
+                <p class="gc-gloss">Value change per unit of expiry slider (model analogy).</p>
                 <div class="greek-canvas-wrap"><canvas id="thetaChart"></canvas></div>
               </div>
             </div>

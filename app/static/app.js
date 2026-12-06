@@ -12,7 +12,7 @@ const state = {
   optionType: "call",
   side: "long",
   strike: 0.5,
-  tau: 1.0,             // modeled time-to-resolution in (0, 1]; 1 = far from resolving
+  tau: 1.0,             // modeled time-to-resolution in (0, 1]; 1 = held to resolution
   bundle: null,        // last derivative bundle (for the what-if scrub)
   obExpanded: false,
   obLevels: 3,
@@ -539,6 +539,23 @@ function renderGreeks(b) {
   lineChart("thetaChart", labels, g.theta.map((d) => d.value), COLORS.neg, true, true);
   lineChart("vegaChart", labels, g.vega.map((d) => d.value), COLORS.pos, true, true);
 
+  // Held to resolution the price is linear in p (exact, no spread), so gamma,
+  // vega and theta are identically zero. Say so on the chart, so three flat
+  // lines don't read as a rendering failure.
+  for (const key of ["gamma", "vega", "theta"]) {
+    const wrap = el(key + "Chart").parentElement;
+    let note = wrap.querySelector(".greek-flat-note");
+    const flat = g[key].every((d) => Math.abs(d.value) < 1e-12);
+    if (flat && !note) {
+      note = document.createElement("div");
+      note.className = "greek-flat-note";
+      note.textContent = "Zero when held to resolution. Move the expiry slider left to see the curve.";
+      wrap.appendChild(note);
+    } else if (!flat && note) {
+      note.remove();
+    }
+  }
+
   el("gvDelta").textContent = fmtNum(b.greeks.delta, 3);
   el("gvGamma").textContent = fmtNum(b.greeks.gamma, 3);
   el("gvTheta").textContent = fmtNum(b.greeks.theta, 3);
@@ -629,7 +646,7 @@ function init() {
   // time-to-resolution (tau): a modeled resolution horizon, not a listed expiry
   const tau = el("tauRange");
   const fmtTau = (t) =>
-    t <= 0.12 ? "about to resolve" : t >= 0.9 ? "far off" : "partway";
+    t <= 0.12 ? "expires soon" : t >= 1 ? "held to resolution" : "before resolution";
   tau.addEventListener("input", () => {
     state.tau = parseFloat(tau.value);
     el("tauVal").textContent = fmtTau(state.tau);
